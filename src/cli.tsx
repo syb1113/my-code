@@ -1,25 +1,15 @@
-import React from "react";
 import { render } from "ink";
 import { Command } from "commander";
+import React from "react";
 import { App } from "./app.js";
-import { loadConfigFromEnv, createClient, chat } from "./api.js";
-import { getToolDefinitions, executeTool } from "./tools/index.js";
-
-const SYSTEM_PROMPT = `You are GLM Code, an AI coding assistant powered by GLM (Zhipu AI). You help users with software engineering tasks.
-
-You have access to these tools:
-- bash: Execute shell commands
-- file_read: Read file contents
-- file_write: Write/create files
-- file_edit: Edit files by replacing specific strings
-- glob: Find files by pattern
-- grep: Search file contents by regex
-
-Guidelines:
-- Be concise and direct
-- Use tools when needed to accomplish tasks
-- Always read files before modifying them
-- Provide clear explanations of your changes`;
+import { loadConfigFromEnv, createClient } from "./api.js";
+import { assembleToolPool, getToolDefinitions } from "./tools/index.js";
+import { initSkills, getSkillToolDefinitions } from "./skills/index.js";
+import { connectToServer, mcpToolToDefinition, disconnectAll } from "./services/mcp/client.js";
+import { loadMcpConfigs } from "./services/mcp/config.js";
+import { assembleSystemPrompt } from "./context.js";
+import { initState, generateId, addMessage } from "./state.js";
+import type { ConversationMessage } from "./types.js";
 
 const program = new Command();
 
@@ -27,9 +17,10 @@ program
   .name("glm-code")
   .description("GLM-powered AI coding assistant")
   .version("1.0.0")
-  .option("-p, --print <prompt>", "Run a single prompt and print the result")
+  .option("-p, --print <prompt>", "Run a single prompt and print the result (non-interactive)")
   .option("-m, --model <model>", "Override the model to use")
   .option("--no-tools", "Disable tool use")
+  .option("--cwd <path>", "Set working directory")
   .parse();
 
 const options = program.opts();
@@ -38,35 +29,62 @@ async function runPrintMode(
   client: any,
   model: string,
   prompt: string,
+  cwd: string,
   useTools: boolean,
 ) {
-  const tools = useTools ? getToolDefinitions() : undefined;
-  const messages: any[] = [
-    { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: prompt },
-  ];
+  initState({ cwd, model });
 
-  let response = await chat(client, model, messages, tools);
-
-  for (let i = 0; i < 20; i++) {
-    const msg = response.choices[0]?.message;
-    if (!msg?.tool_calls?.length) break;
-
-    messages.push(msg);
-    for (const tc of msg.tool_calls) {
-      const args = JSON.parse(tc.function.arguments);
-      process.stderr.write(`[Tool: ${tc.function.name}]\n`);
-      const result = await executeTool(tc.function.name, args);
-      messages.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        content: result,
-      });
+  const skills = await initSkills(cwd);
+  const mcpConfigs = await loadMcpConfigs(cwd);
+  const mcpTools: any[] = [];
+  for (const config of mcpConfigs) {
+    const state = await connectToServer(config);
+    if (state.state === "connected") {
+      for (const toolInfo of state.tools) {
+        mcpTools.push(mcpToolToDefinition(toolInfo));
+      }
     }
-    response = await chat(client, model, messages, tools);
   }
 
-  console.log(response.choices[0]?.message?.content || "");
+  const skillTools = getSkillToolDefinitions();
+  const pool = useTools ? assembleToolPool(mcpTools, skillTools) : {};
+  const toolDefs = getToolDefinitions(pool);
+  const systemPrompt = await assembleSystemPrompt();
+
+  const userMsg: ConversationMessage = {
+    id: generateId(),
+    role: "user",
+    content: [{ type: "text", text: prompt }],
+    timestamp: Date.now(),
+  };
+  addMessage(userMsg);
+
+  const { runQueryLoop } = await import("./queryEngine.js");
+  const generator = runQueryLoop(client, model, systemPrompt, [userMsg], toolDefs, pool, {
+    maxTurns: 30,
+  });
+
+  let result;
+  while (true) {
+    const { value, done } = await generator.next();
+    if (done) {
+      result = value;
+      break;
+    }
+    if (value.type === "tool_call") {
+      process.stderr.write(`[Tool: ${value.name}]\n`);
+    }
+    if (value.type === "tool_result") {
+      process.stderr.write(`[Result: ${value.result.slice(0, 100)}...]\n`);
+    }
+    if (value.type === "error") {
+      process.stderr.write(`[Error: ${value.error}]\n`);
+    }
+  }
+
+  if (result?.content) {
+    console.log(result.content);
+  }
 }
 
 async function main() {
@@ -79,18 +97,37 @@ async function main() {
     console.error(
       "Error: GLM_API_KEY is required. Set it in .env or as environment variable.",
     );
+    console.error("  Copy .env.example to .env and fill in your API key.");
     process.exit(1);
   }
 
+  const cwd = options.cwd || process.cwd();
   const client = createClient(config);
 
+  process.on("SIGINT", () => {
+    disconnectAll();
+    process.exit(0);
+  });
+  process.on("exit", () => {
+    disconnectAll();
+  });
+
   if (options.print) {
-    await runPrintMode(client, config.model, options.print, options.tools);
+    await runPrintMode(client, config.model, options.print, cwd, options.tools);
     return;
   }
 
-  // Interactive mode
-  render(<App client={client} model={config.model} enableTools={options.tools} />);
+  render(
+    <App
+      client={client}
+      model={config.model}
+      cwd={cwd}
+      enableTools={options.tools}
+    />,
+  );
 }
 
-main().catch(console.error);
+main().catch((err) => {
+  console.error("Fatal:", err);
+  process.exit(1);
+});

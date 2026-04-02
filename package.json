@@ -7,8 +7,8 @@
     "glm-code": "./bin/glm-code"
   },
   "scripts": {
-    "start": "bun run ./bin/glm-code",
-    "glm-code": "bun run ./bin/glm-code"
+    "start": "bun --env-file=.env ./src/cli.tsx",
+    "glm-code": "bun --env-file=.env ./src/cli.tsx"
   },
   "dependencies": {
     "openai": "^4.85.0",
