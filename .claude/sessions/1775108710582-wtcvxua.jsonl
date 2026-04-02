@@ -1,4 +1,0 @@
-{"id":"1775108718446-mh89biw","role":"user","content":[{"type":"text","text":"你好"}],"timestamp":1775108718446}
-{"id":"1775108724359-4e7kzoy","role":"assistant","content":[{"type":"text","text":"你好！👋 我是 GLM Code，一个 AI 编程助手。\n\n我可以帮你完成各种软件工程任务，比如：\n\n- 📝 读取、编写和编辑代码文件\n- 🔍 搜索文件和代码内容\n- ⚙️ 执行终端命令\n- 🛠️ 配置项目、安装依赖等\n\n我注意到你当前项目中有一个处于 `master` 分支的工作区，包含一些已修改和新增的文件。\n\n有什么我可以帮你的吗？"}],"timestamp":1775108724359}
-{"id":"1775108728780-i6t28xz","role":"user","content":[{"type":"text","text":"你是哪个模型"}],"timestamp":1775108728780}
-{"id":"1775108734930-1mukd3r","role":"assistant","content":[{"type":"text","text":"我是 **GLM-5.1**，由智谱 AI（Zhipu AI）开发的模型。\n\n我是 GLM Code，专注于帮助开发者完成软件工程任务的 AI 编程助手。有什么编程相关的问题可以随时问我！😊"}],"timestamp":1775108734930}
